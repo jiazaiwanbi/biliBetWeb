@@ -2,7 +2,13 @@
 
 在哔哩哔哩电脑直播间查看和参与手机端预言的 Tampermonkey / Violentmonkey 用户脚本。
 
-**官方 H5 版：1.0.4 · 自定义版：1.0.7**
+也提供不依赖油猴的 **Chrome / Edge Manifest V3 扩展**，功能与官方 H5 版一致。源码位于 `extension/`，用 `npm run build:extension` 构建，`npm run package:extension` 生成 ZIP 和签名 CRX3。[扩展安装与权限说明](extension/README.md)。Windows Chrome 推荐解压 ZIP 后使用“加载已解压的扩展程序”；安装扩展后请停用原预言油猴脚本。
+
+[下载扩展 ZIP（推荐）](releases/biliBetWeb-extension-v1.0.0.zip) · [下载 CRX](releases/biliBetWeb-extension-v1.0.0.crx) · [文件校验](releases/SHA256SUMS.txt)
+
+项目镜像：[GitHub](https://github.com/jiazaiwanbi/biliBetWeb) · [Gitee](https://gitee.com/psp2g/bilibetweb)
+
+**官方 H5 版：1.0.4 · 自定义版：1.0.7 · 浏览器扩展：1.0.0**
 
 [安装官方 H5 版](https://raw.githubusercontent.com/jiazaiwanbi/biliBetWeb/main/bilibili-live-prophecy-official.user.js) · [安装自定义版](https://raw.githubusercontent.com/jiazaiwanbi/biliBetWeb/main/bilibili-live-prophecy.user.js) · [示例直播间](https://live.bilibili.com/1774678)
 

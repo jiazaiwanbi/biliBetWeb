@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "biliBetWeb · 直播预言",
+  "version": "1.0.0",
+  "description": "在电脑直播间使用官方预言 H5，支持倒计时、历史、拖动及全屏显隐。",
+  "minimum_chrome_version": "111",
+  "homepage_url": "https://github.com/jiazaiwanbi/biliBetWeb",
+  "permissions": ["storage"],
+  "host_permissions": ["https://api.live.bilibili.com/*", "https://api.bilibili.com/*"],
+  "background": {"service_worker": "background.js", "type": "module"},
+  "action": {"default_popup": "popup.html", "default_title": "直播预言"},
+  "icons": {"16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png"},
+  "content_scripts": [
+    {
+      "matches": ["https://live.bilibili.com/*"],
+      "exclude_matches": ["https://live.bilibili.com/p/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": false,
+      "world": "ISOLATED"
+    },
+    {
+      "matches": ["https://live.bilibili.com/p/html/live-app-guessing-game/index.html*"],
+      "js": ["official-adapter.js"],
+      "run_at": "document_idle",
+      "all_frames": true,
+      "world": "MAIN"
+    }
+  ]
+}

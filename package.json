@@ -5,7 +5,10 @@
   "description": "哔哩哔哩直播桌面预言用户脚本",
   "scripts": {
     "check": "node --check bilibili-live-prophecy.user.js && node --check bilibili-live-prophecy-official.user.js",
-    "test": "node --test test/*.test.cjs"
+    "test": "node --test test/*.test.cjs",
+    "build:extension": "node tools/build-extension.mjs",
+    "test:extension": "node --test test/extension.test.cjs",
+    "package:extension": "node tools/package-extension.mjs"
   },
   "engines": {
     "node": ">=22"
