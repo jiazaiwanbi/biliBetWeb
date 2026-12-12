@@ -1,9 +1,9 @@
 # 浏览器扩展安装包
 
-当前版本：**1.0.0**。
+当前版本 **1.0.1** 修复系统时间偏差影响五角星倒计时的问题。
 
-- [ZIP 安装包（推荐）](biliBetWeb-extension-v1.0.0.zip)
-- [CRX3 安装包](biliBetWeb-extension-v1.0.0.crx)
+- [ZIP 安装包（推荐）](biliBetWeb-extension-v1.0.1.zip)
+- [CRX3 安装包](biliBetWeb-extension-v1.0.1.crx)
 - [SHA256 校验值](SHA256SUMS.txt)
 - [完整安装说明与权限说明](../extension/README.md)
 

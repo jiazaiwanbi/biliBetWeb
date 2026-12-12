@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "biliBetWeb · 直播预言",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "在电脑直播间使用官方预言 H5，支持倒计时、历史、拖动及全屏显隐。",
   "minimum_chrome_version": "111",
   "homepage_url": "https://github.com/jiazaiwanbi/biliBetWeb",

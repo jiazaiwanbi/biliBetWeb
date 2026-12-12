@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         哔哩哔哩直播 · 预言（官方 H5 版）
 // @namespace    local.bilibili.live.prophecy.official
-// @version      1.0.4
+// @version      1.0.5
 // @description  在电脑直播间嵌入官方手机预言页面，保留拖动、倒计时和全屏显隐。
 // @homepageURL  https://github.com/jiazaiwanbi/biliBetWeb
 // @downloadURL  https://raw.githubusercontent.com/jiazaiwanbi/biliBetWeb/main/bilibili-live-prophecy-official.user.js
@@ -28,11 +28,43 @@
   const num = value => Number.isFinite(Number(value)) ? Number(value) : 0;
   const secondsLeft = (p, now) => Math.max(0, Math.ceil((num(p.count_down_time) * 1000 - now) / 1000));
   const formatTime = s => `${String(Math.floor(Math.max(0, s) / 60)).padStart(2, '0')}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
+  // Standalone userscripts each carry this clock. Only a server sample sets the epoch.
+  function createServerClock(readTime, elapsed = () => performance.now()) {
+    let sample = null, pending = null, nextSync = 0;
+    return {
+      now() {
+        return sample ? sample.epoch + (elapsed() - sample.midpoint) : null;
+      },
+      sync(force = false) {
+        if (pending) return pending;
+        const started = elapsed();
+        if (!force && started < nextSync) return Promise.resolve(false);
+        pending = Promise.resolve().then(readTime).then(data => {
+          const received = elapsed();
+          const seconds = Number(data?.timestamp);
+          const milliseconds = Number(data?.microtime);
+          // Bilibili's microtime is milliseconds. Fall back to the seconds field.
+          const epoch = Number.isFinite(milliseconds) && milliseconds >= 1e12 && milliseconds < 1e13 ? milliseconds
+            : Number.isFinite(seconds) && seconds >= 1e9 && seconds < 1e10 ? seconds * 1000 : null;
+          if (epoch === null) return false;
+          sample = { epoch, midpoint: (started + received) / 2 };
+          nextSync = received + 300000;
+          return true;
+        }).catch(() => false).then(updated => {
+          if (!updated) nextSync = elapsed() + 10000;
+          pending = null;
+          return updated;
+        });
+        return pending;
+      }
+    };
+  }
+
   function statusOf(item, now) {
     const p = item.prophet || {};
     switch (num(p.prophet_status)) {
       case 0: return { label: '未开始', kind: 'idle' };
-      case 1: return secondsLeft(p, now) > 0
+      case 1: return now === null || secondsLeft(p, now) > 0
         ? { label: '进行中', kind: 'active' } : { label: '未公布', kind: 'pending' };
       case 2: return { label: '未公布', kind: 'pending' };
       case 3: return { label: '已公布', kind: 'settled' };
@@ -43,7 +75,10 @@
 
   function summaryOf(items, now) {
     const active = items.filter(x => statusOf(x, now).kind === 'active');
-    if (active.length) return { label: formatTime(Math.min(...active.map(x => secondsLeft(x.prophet, now)))), kind: 'active', count: active.length };
+    if (active.length) {
+      const label = now === null ? '进行中' : formatTime(Math.min(...active.map(x => secondsLeft(x.prophet, now))));
+      return { label, kind: 'active', count: active.length };
+    }
     for (const kind of ['pending', 'idle', 'settled', 'cancelled']) {
       const found = items.find(x => statusOf(x, now).kind === kind);
       if (found) return { ...statusOf(found, now), count: 0 };
@@ -66,7 +101,7 @@
     return url.href;
   }
   if (typeof module === 'object' && module.exports) {
-    module.exports = { secondsLeft, formatTime, statusOf, summaryOf, isFullscreenView, buildOfficialUrl };
+    module.exports = { createServerClock, secondsLeft, formatTime, statusOf, summaryOf, isFullscreenView, buildOfficialUrl };
     return;
   }
   const currentRoom = () => location.pathname.match(/^\/(\d+)(?:\/|$)/)?.[1] || '';
@@ -101,7 +136,7 @@
   const $ = selector => root.querySelector(selector);
   const launcher = $('.launcher'), panel = $('.panel');
   const state = { roomInput: '', roomId: '', anchorId: '', uid: '', items: [], ready: false, loading: true, refreshing: false, error: '', failures: 0, generation: 0, open: false };
-  const clock = { time: Date.now(), perf: performance.now(), lastSync: 0, now() { return this.time + performance.now() - this.perf; } };
+  const clock = createServerClock(() => get('/xlive/open-interface/v1/rtc/getTimestamp'));
   const positions = {
     windowed: readSetting('launcher-position-windowed-v2', null),
     fullscreen: readSetting('launcher-position-fullscreen-v2', null)
@@ -130,17 +165,16 @@
     });
   }
   const get = (path, params = {}) => requestJSON(`${API}${path}?${new URLSearchParams(params)}`);
-  async function syncClock() {
-    const started = performance.now();
-    try {
-      const data = await get('/xlive/open-interface/v1/rtc/getTimestamp');
-      const server = num(data?.microtime) || num(data?.timestamp) * 1000;
-      if (server > 0) { clock.time = server; clock.perf = (started + performance.now()) / 2; clock.lastSync = performance.now(); }
-    } catch { /* The launcher can use the local clock until the next sync. */ }
+  async function syncClock(force = false) {
+    if (await clock.sync(force) && state.ready && !state.refreshing) {
+      renderLauncher();
+      schedule();
+    }
   }
 
   function renderLauncher() {
-    const summary = summaryOf(state.items, clock.now());
+    const now = clock.now();
+    const summary = summaryOf(state.items, now);
     // Keep the last confirmed room state through transient read failures. An empty
     // result (or no successful result yet) has no launcher; polling still runs.
     launcher.hidden = !state.ready || state.items.length === 0;
@@ -148,7 +182,7 @@
     launcher.dataset.kind = summary.kind;
     $('.launcher-label').textContent = label;
     launcher.setAttribute('aria-label', `打开官方直播预言：${label}`);
-    launcher.title = `${summary.kind === 'active' ? `${summary.count} 条预言进行中，最近截止 ` : ''}${label}\n点击打开官方预言；拖动可移动图标`;
+    launcher.title = `${summary.kind === 'active' && now !== null ? `${summary.count} 条预言进行中，最近截止 ` : ''}${label}\n点击打开官方预言；拖动可移动图标`;
   }
   function frameNotice(message, link = false) {
     const notice = $('.notice');
@@ -317,7 +351,7 @@
     state.refreshing = true;
     const generation = state.generation;
     try {
-      if (performance.now() - clock.lastSync > 300000) void syncClock();
+      void syncClock();
       const data = await get('/xlive/app-ucenter/v1/elden/get_by_user', { anchor_id: state.anchorId, uid: state.uid || '0', with_history: 'true' });
       if (generation !== state.generation) return;
       if (!Array.isArray(data?.prophets)) throw new Error('预言状态格式已变化');
@@ -339,10 +373,11 @@
     host.style.display = state.roomInput ? '' : 'none';
     if (!state.roomInput) return;
     renderLauncher(); if (state.open) frameNotice('正在识别直播间…');
+    void syncClock();
     try {
       const [room, login] = await Promise.all([
         get('/room/v1/Room/room_init', { id: state.roomInput }),
-        requestJSON('https://api.bilibili.com/x/web-interface/nav').catch(() => null), syncClock()
+        requestJSON('https://api.bilibili.com/x/web-interface/nav').catch(() => null)
       ]);
       if (generation !== state.generation) return;
       if (!room?.uid || !room.room_id) throw new Error('无法识别直播间');
@@ -478,8 +513,11 @@
   document.addEventListener('keydown', recordActivity, { passive: true });
 
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && state.ready) { void syncClock(); void refresh(); }
+    if (!document.hidden && state.ready) { void syncClock(true); void refresh(); }
     schedule();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && state.ready) { void syncClock(true); void refresh(); }
   });
   tickTimer = setInterval(() => {
     if (currentRoom() !== state.roomInput) { void initialize(); return; }

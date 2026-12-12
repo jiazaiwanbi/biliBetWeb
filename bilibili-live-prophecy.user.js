@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         哔哩哔哩直播 · 预言
 // @namespace    local.bilibili.live.prophecy
-// @version      1.0.7
+// @version      1.0.8
 // @description  在电脑直播间查看和参与手机端预言，显示倒计时、公布状态与个人历史。
 // @homepageURL  https://github.com/jiazaiwanbi/biliBetWeb
 // @downloadURL  https://raw.githubusercontent.com/jiazaiwanbi/biliBetWeb/main/bilibili-live-prophecy.user.js
@@ -33,11 +33,43 @@
   const secondsLeft = (p, now) => Math.max(0, Math.ceil((num(p.count_down_time) * 1000 - now) / 1000));
   const formatTime = s => `${String(Math.floor(Math.max(0, s) / 60)).padStart(2, '0')}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
 
+  // Standalone userscripts each carry this clock. Only a server sample sets the epoch.
+  function createServerClock(readTime, elapsed = () => performance.now()) {
+    let sample = null, pending = null, nextSync = 0;
+    return {
+      now() {
+        return sample ? sample.epoch + (elapsed() - sample.midpoint) : null;
+      },
+      sync(force = false) {
+        if (pending) return pending;
+        const started = elapsed();
+        if (!force && started < nextSync) return Promise.resolve(false);
+        pending = Promise.resolve().then(readTime).then(data => {
+          const received = elapsed();
+          const seconds = Number(data?.timestamp);
+          const milliseconds = Number(data?.microtime);
+          // Bilibili's microtime is milliseconds. Fall back to the seconds field.
+          const epoch = Number.isFinite(milliseconds) && milliseconds >= 1e12 && milliseconds < 1e13 ? milliseconds
+            : Number.isFinite(seconds) && seconds >= 1e9 && seconds < 1e10 ? seconds * 1000 : null;
+          if (epoch === null) return false;
+          sample = { epoch, midpoint: (started + received) / 2 };
+          nextSync = received + 300000;
+          return true;
+        }).catch(() => false).then(updated => {
+          if (!updated) nextSync = elapsed() + 10000;
+          pending = null;
+          return updated;
+        });
+        return pending;
+      }
+    };
+  }
+
   function statusOf(item, now) {
     const p = item.prophet || {};
     switch (num(p.prophet_status)) {
       case 0: return { label: '未开始', kind: 'idle' };
-      case 1: return secondsLeft(p, now) > 0
+      case 1: return now === null || secondsLeft(p, now) > 0
         ? { label: '进行中', kind: 'active' } : { label: '未公布', kind: 'pending' };
       case 2: return { label: '未公布', kind: 'pending' };
       case 3: return { label: '已公布', kind: 'settled' };
@@ -48,7 +80,10 @@
 
   function summaryOf(items, now) {
     const active = items.filter(x => statusOf(x, now).kind === 'active');
-    if (active.length) return { label: formatTime(Math.min(...active.map(x => secondsLeft(x.prophet, now)))), kind: 'active', count: active.length };
+    if (active.length) {
+      const label = now === null ? '进行中' : formatTime(Math.min(...active.map(x => secondsLeft(x.prophet, now))));
+      return { label, kind: 'active', count: active.length };
+    }
     for (const kind of ['pending', 'idle', 'settled', 'cancelled']) {
       const found = items.find(x => statusOf(x, now).kind === kind);
       if (found) return { ...statusOf(found, now), count: 0 };
@@ -63,9 +98,14 @@
     if (!item || !item.prophet) return '这条预言已更新，请刷新后再试';
     if (num(item.my_answer) > 0) return '你已参与这条预言，不能重复参与或更改答案';
     if (statusOf(item, now).kind !== 'active') return '这条预言已截止，等待主播公布';
+    if (now === null) return '正在同步服务器时间，请稍后再试';
     if (!Number.isFinite(context.balance)) return '暂时无法读取硬币余额，请刷新后再试';
     if (context.balance < num(item.prophet.smh_spend)) return '硬币不足';
     return '';
+  }
+
+  function isListStale(lastUpdated, elapsed) {
+    return lastUpdated === null || elapsed - lastUpdated > 20000;
   }
 
   function estimatedProfit(p, answer, extraVoter = false) {
@@ -107,7 +147,7 @@
 
   // Pure helpers are exported only when this file is loaded by the offline Node tests.
   if (typeof module === 'object' && module.exports) {
-    module.exports = { secondsLeft, formatTime, statusOf, summaryOf, validateVote, estimatedProfit, sortItems, historyDetails, isFullscreenView, esc };
+    module.exports = { createServerClock, isListStale, secondsLeft, formatTime, statusOf, summaryOf, validateVote, estimatedProfit, sortItems, historyDetails, isFullscreenView, esc };
     return;
   }
   if (window.top !== window.self || document.getElementById('bili-prophecy-desktop')) return;
@@ -150,10 +190,10 @@
   const state = {
     roomInput: '', roomId: '', anchorId: '', uid: '', username: '', items: [], history: [], balance: null,
     open: false, tab: 'room', ready: false, loading: true, refreshing: false, error: '', historyError: '',
-    historyLoading: false, historyLoaded: false, lastUpdated: 0, failures: 0, generation: 0, visibleCount: 30, historyVisibleCount: 30,
+    historyLoading: false, historyLoaded: false, lastUpdated: null, failures: 0, generation: 0, visibleCount: 30, historyVisibleCount: 30,
     confirmation: null, submitting: false, unknownVotes: new Set(), acknowledgedVotes: new Map(), expired: new Set()
   };
-  const clock = { time: Date.now(), perf: performance.now(), synced: false, lastSync: 0, now() { return this.time + performance.now() - this.perf; } };
+  const clock = createServerClock(() => get('/xlive/open-interface/v1/rtc/getTimestamp'));
   const positions = {
     windowed: readSetting('launcher-position-windowed-v2', readSetting('launcher-position-v1', null)),
     fullscreen: readSetting('launcher-position-fullscreen-v2', null)
@@ -191,14 +231,11 @@
   const get = (path, params = {}) => requestJSON(`${API}${path}?${new URLSearchParams(params)}`);
   const loadList = () => get(`${PATH}get_by_user`, { anchor_id: state.anchorId, uid: state.uid || '0', with_history: 'true' });
 
-  async function syncClock() {
-    const started = performance.now();
-    try {
-      const data = await get('/xlive/open-interface/v1/rtc/getTimestamp');
-      const server = num(data?.microtime) || num(data?.timestamp) * 1000;
-      if (server <= 0) return;
-      clock.time = server; clock.perf = (started + performance.now()) / 2; clock.synced = true; clock.lastSync = performance.now();
-    } catch { /* Keep local/previous time; state always comes from the server. */ }
+  async function syncClock(force = false) {
+    if (await clock.sync(force) && state.ready && !state.refreshing) {
+      render();
+      schedule();
+    }
   }
 
   function setPosition() {
@@ -286,12 +323,12 @@
   }
 
   function card(item) {
-    const p = item.prophet || {}, q = p.question || {}, status = statusOf(item, clock.now());
+    const now = clock.now(), p = item.prophet || {}, q = p.question || {}, status = statusOf(item, now);
     const id = num(p.prophet_id), chosen = num(item.my_answer), correct = num(p.correct_answer), cost = num(p.smh_spend);
     const counts = p.answer_count || {}, a = num(counts.a) * cost, b = num(counts.b) * cost;
     const pct = a + b > 0 ? (a / (a + b) * 100) : 50;
-    const stale = Date.now() - state.lastUpdated > 20000;
-    const selectable = status.kind === 'active' && !chosen && !!state.uid && !state.submitting && !state.unknownVotes.has(voteKey(id)) && !stale && String(state.uid) !== String(state.anchorId);
+    const stale = isListStale(state.lastUpdated, performance.now());
+    const selectable = status.kind === 'active' && now !== null && !chosen && !!state.uid && !state.submitting && !state.unknownVotes.has(voteKey(id)) && !stale && String(state.uid) !== String(state.anchorId);
     const money = value => num(value).toLocaleString('zh-CN');
     let reward = '';
     if (status.kind === 'settled' && chosen) {
@@ -308,7 +345,7 @@
         ${['active', 'pending'].includes(status.kind) ? `<span class="profit">预计额外奖励 ${money(estimatedProfit(p, answer, status.kind === 'active' && !chosen))} 硬币</span>` : ''}</button>`;
     });
     const statusLine = status.kind === 'active'
-      ? `<span class="clock" data-deadline="${num(p.count_down_time)}">${formatTime(secondsLeft(p, clock.now()))}</span> 截止`
+      ? now === null ? '校时中' : `<span class="clock" data-deadline="${num(p.count_down_time)}">${formatTime(secondsLeft(p, now))}</span> 截止`
       : !chosen ? '未参与' : status.kind === 'pending' ? '等待结算' : reward || (status.kind === 'cancelled' ? '已取消' : status.kind === 'settled' ? '已结算' : '已参与');
     const firstLine = status.kind === 'active' ? `<div class="ticket">门票 ${money(cost)} 硬币</div>`
       : `<div class="status ${status.kind}" data-status="${id}">${status.label}</div>`;
@@ -329,7 +366,8 @@
     $('.room-view').inert = historical;
     $('.room-view').setAttribute('aria-hidden', String(historical));
     $('.balance').textContent = state.balance == null ? '—' : num(state.balance).toLocaleString('zh-CN');
-    $('.room-notice').textContent = state.error || (!state.uid && !state.loading ? '请先在网页端登录哔哩哔哩，再刷新页面。' : '') || (!clock.synced && !state.loading ? '时间同步暂不可用，倒计时可能有偏差。' : '');
+    $('.room-notice').textContent = state.error || (!state.uid && !state.loading ? '请先在网页端登录哔哩哔哩，再刷新页面。' : '')
+      || (clock.now() === null && state.items.some(item => num(item.prophet.prophet_status) === 1) ? '正在同步服务器时间，校时后可参与预言。' : '');
     $('.history-notice').textContent = state.historyError;
     if (state.loading && !state.items.length) list.innerHTML = empty('正在读取预言…');
     else if (state.items.length) {
@@ -352,11 +390,12 @@
   }
 
   function renderLauncher() {
-    const summary = summaryOf(state.items, clock.now());
+    const now = clock.now();
+    const summary = summaryOf(state.items, now);
     const label = state.loading && !state.ready ? '加载中' : state.error ? '连接异常' : summary.label;
     launcher.dataset.kind = state.error ? 'error' : summary.kind;
     $('.launcher-label').textContent = label;
-    const description = summary.kind === 'active' ? `${summary.count} 条预言进行中，最近截止 ${summary.label}` : label;
+    const description = summary.kind === 'active' && now !== null ? `${summary.count} 条预言进行中，最近截止 ${summary.label}` : label;
     launcher.setAttribute('aria-label', `打开直播预言：${description}`);
     launcher.title = `${description}\n点击打开预言；拖动可移动图标`;
   }
@@ -384,7 +423,7 @@
     }
     const balance = data.user_smh_num;
     state.balance = balance != null && Number.isFinite(Number(balance)) ? Number(balance) : null;
-    state.lastUpdated = Date.now(); state.error = ''; state.failures = 0;
+    state.lastUpdated = performance.now(); state.error = ''; state.failures = 0;
   }
 
   async function refresh() {
@@ -392,7 +431,7 @@
     const generation = state.generation;
     state.refreshing = true;
     try {
-      if (performance.now() - clock.lastSync > 300000) void syncClock();
+      void syncClock();
       const data = await loadList();
       if (generation !== state.generation) return;
       applyList(data);
@@ -420,15 +459,16 @@
   async function initialize() {
     const generation = ++state.generation;
     clearTimeout(pollTimer);
-    Object.assign(state, { roomInput: currentRoom(), roomId: '', anchorId: '', uid: '', username: '', items: [], history: [], balance: null, ready: false, loading: true, refreshing: false, error: '', historyError: '', historyLoading: false, historyLoaded: false, lastUpdated: 0, failures: 0, tab: 'room', visibleCount: 30, historyVisibleCount: 30, confirmation: null });
+    Object.assign(state, { roomInput: currentRoom(), roomId: '', anchorId: '', uid: '', username: '', items: [], history: [], balance: null, ready: false, loading: true, refreshing: false, error: '', historyError: '', historyLoading: false, historyLoaded: false, lastUpdated: null, failures: 0, tab: 'room', visibleCount: 30, historyVisibleCount: 30, confirmation: null });
     state.expired.clear(); $('.modal-layer').hidden = true;
     host.style.display = state.roomInput ? '' : 'none';
     if (!state.roomInput) return;
     render(); setPosition();
+    void syncClock();
     try {
       const [room, login] = await Promise.all([
         get('/room/v1/Room/room_init', { id: state.roomInput }),
-        requestJSON('https://api.bilibili.com/x/web-interface/nav').catch(() => null), syncClock()
+        requestJSON('https://api.bilibili.com/x/web-interface/nav').catch(() => null)
       ]);
       if (generation !== state.generation) return;
       if (!room?.uid) throw new Error('无法识别直播间主播，请稍后刷新');
@@ -469,7 +509,7 @@
     const item = state.items.find(x => num(x.prophet.prophet_id) === id);
     const reason = validateVote(item, answer, state, clock.now());
     if (reason) return toast(reason);
-    if (Date.now() - state.lastUpdated > 20000 || currentRoom() !== state.roomInput) return toast('预言数据已更新，请先刷新');
+    if (isListStale(state.lastUpdated, performance.now()) || currentRoom() !== state.roomInput) return toast('预言数据已更新，请先刷新');
     const p = item.prophet, choice = answer === 1 ? p.question.answer_a : p.question.answer_b;
     state.confirmation = { id, answer, room: state.roomInput, uid: state.uid, cost: num(p.smh_spend), choice: String(choice) };
     $('.modal-layer').innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="prophecy-confirm-title"><h3 id="prophecy-confirm-title">${esc(p.question.question)}</h3><p>我猜：<span class="picked">${esc(choice)}</span></p><p class="charge"><span>消耗 ${num(p.smh_spend)} 硬币</span><span class="return">猜对预计额外获得 ${estimatedProfit(p, answer, true)} 硬币</span></p><div class="modal-actions"><button data-action="cancel-vote">再想想</button><button class="confirm" data-action="confirm-vote">确定</button></div></div>`;
@@ -597,26 +637,31 @@
   document.addEventListener('pointerdown', recordActivity, { passive: true });
   document.addEventListener('keydown', recordActivity, { passive: true });
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && state.ready) { void syncClock(); void refresh(); }
+    if (!document.hidden && state.ready) { void syncClock(true); void refresh(); }
     schedule();
+  });
+  window.addEventListener('pageshow', event => {
+    if (event.persisted && state.ready) { void syncClock(true); void refresh(); }
   });
 
   function tick() {
     if (currentRoom() !== state.roomInput) { void initialize(); return; }
     if (!state.roomInput) return;
+    const now = clock.now();
+    if (now === null) return;
     let transitioned = false;
     root.querySelectorAll('[data-deadline]').forEach(node => {
-      const left = secondsLeft({ count_down_time: node.dataset.deadline }, clock.now());
+      const left = secondsLeft({ count_down_time: node.dataset.deadline }, now);
       node.textContent = left > 0 ? formatTime(left) : '00:00'; node.classList.toggle('urgent', left > 0 && left <= 15);
     });
     for (const item of state.items) {
       const id = num(item.prophet.prophet_id);
-      if (num(item.prophet.prophet_status) === 1 && secondsLeft(item.prophet, clock.now()) === 0 && !state.expired.has(id)) {
+      if (num(item.prophet.prophet_status) === 1 && secondsLeft(item.prophet, now) === 0 && !state.expired.has(id)) {
         state.expired.add(id); transitioned = true;
       }
     }
     if (transitioned) { render(); void refresh(); }
-    if (state.open && Date.now() - state.lastUpdated > 20000) root.querySelectorAll('[data-vote]').forEach(button => { button.disabled = true; });
+    if (state.open && isListStale(state.lastUpdated, performance.now())) root.querySelectorAll('[data-vote]').forEach(button => { button.disabled = true; });
     renderLauncher();
   }
   tickTimer = setInterval(tick, 1000);

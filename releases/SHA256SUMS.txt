@@ -1,2 +1,4 @@
-bb99752fd7ed11f3c1d66c514694bce3d251e74d63ff26407295bb3ee6680f0b  biliBetWeb-extension-v1.0.0.zip
 f0ae950118ce3ef82ffbb2126b4751efed40cffce96d2f136a1610e9d6a8f536  biliBetWeb-extension-v1.0.0.crx
+bb99752fd7ed11f3c1d66c514694bce3d251e74d63ff26407295bb3ee6680f0b  biliBetWeb-extension-v1.0.0.zip
+e83f69274e86514076a7a3e8e298646214d6d786e356b98d055d591dc6a23dc7  biliBetWeb-extension-v1.0.1.crx
+9e040777616bf6c6c11ba7d29243e6505aa7cd512a7c43a03402fca1fce97b9d  biliBetWeb-extension-v1.0.1.zip

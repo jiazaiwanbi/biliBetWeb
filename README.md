@@ -4,11 +4,11 @@
 
 也提供不依赖油猴的 **Chrome / Edge Manifest V3 扩展**，功能与官方 H5 版一致。源码位于 `extension/`，用 `npm run build:extension` 构建，`npm run package:extension` 生成 ZIP 和签名 CRX3。[扩展安装与权限说明](extension/README.md)。Windows Chrome 推荐解压 ZIP 后使用“加载已解压的扩展程序”；安装扩展后请停用原预言油猴脚本。
 
-[下载扩展 ZIP（推荐）](releases/biliBetWeb-extension-v1.0.0.zip) · [下载 CRX](releases/biliBetWeb-extension-v1.0.0.crx) · [文件校验](releases/SHA256SUMS.txt)
+[下载扩展 ZIP（推荐）](releases/biliBetWeb-extension-v1.0.1.zip) · [下载 CRX](releases/biliBetWeb-extension-v1.0.1.crx) · [文件校验](releases/SHA256SUMS.txt)
 
 项目镜像：[GitHub](https://github.com/jiazaiwanbi/biliBetWeb) · [Gitee](https://gitee.com/psp2g/bilibetweb)
 
-**官方 H5 版：1.0.4 · 自定义版：1.0.7 · 浏览器扩展：1.0.0**
+**官方 H5 版：1.0.5 · 自定义版：1.0.8 · 浏览器扩展：1.0.1**
 
 [安装官方 H5 版](https://raw.githubusercontent.com/jiazaiwanbi/biliBetWeb/main/bilibili-live-prophecy-official.user.js) · [安装自定义版](https://raw.githubusercontent.com/jiazaiwanbi/biliBetWeb/main/bilibili-live-prophecy.user.js) · [示例直播间](https://live.bilibili.com/1774678)
 
@@ -30,6 +30,7 @@
 - 1.0.3：修复进行中选项点击后无反应的问题。官方页面的 `showConfirm` 等 SDK 方法依赖 App 原生弹窗，在普通浏览器中会一直等待；现在适配为桌面确认框与提示消息。确认框展示官方传入的题目、所选答案和预计奖励，按钮为“再想想”和“确定”。取消或 Esc 返回取消结果，只有点确定后官方参与流程才继续；弹窗按钮在处理后立即失效，重复弹窗请求返回取消。适配基于当前官方 SDK，官方更新接口时可能需要更新脚本。
 - 1.0.1：压缩官方底栏及其对应占位，去掉底栏下方的大块空白；隐藏列表和历史页的滚动条，保留滚轮/触控滚动，并将历史页宽度限制在面板内以消除横向溢出。这些调整通过 iframe 内的样式实现，路由切换后继续生效。
 - 图标每秒更新倒计时；状态读取间隔为打开且进行中 4 秒、打开且无进行中 10 秒、关闭 20 秒、后台 60 秒。官方页面自己的自动更新由其代码控制。
+- 1.0.5（扩展 1.0.1）：首次校时成功前，有进行中预言时五角星显示“进行中”。倒计时以 B 站服务器时间为准，按浏览器经过的时间推进。临时校时失败会继续使用上一次有效校时，回到直播间标签页会重新校时。
 - 官方页需要与直播间同域运行。请在 `https://live.bilibili.com/数字房间号` 使用；不支持将这个 iframe 搬到任意其他网站。
 - 主列表记录范围和“未参与”等状态沿用官方行为；个人结算记录可进入 **预言历史** 查看。
 
@@ -65,6 +66,7 @@
 - 已公布的 A/B 选项分别使用蓝色、粉色底色，正确答案显示大号对勾，错误答案显示大号叉号。
 - 点击底部“预言历史”，在主面板上方覆盖显示手机端“我的预言”页面：题目、完整公布时间、题目答案、实际硬币变化和主播名称，正收益为粉色。左上角 **←** 返回主功能页面，并保留主列表的滚动位置；历史覆盖服务端本次返回的记录范围。
 - 使用服务端时间校准倒计时；界面打开且有进行中的预言时约每 4 秒刷新，关闭后降低刷新频率。
+- 1.0.8：首次校时完成前显示“校时中”，完成后开放可用的预言选项。列表是否过期也按浏览器经过的时间判断，系统时间被调整时选项不会因此提前禁用。
 - 不内嵌账户信息，不需要填写 Cookie；自动使用当前浏览器的哔哩哔哩登录状态。
 
 ## 如何参与
